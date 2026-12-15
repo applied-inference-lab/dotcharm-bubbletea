@@ -28,21 +28,21 @@ public sealed class HttpExample : IModel
 
     public (IModel Model, Cmd? Command) Update(IMsg msg) => msg switch
     {
-        KeyPressMsg kp when kp.Matches("q", "ctrl+c", "esc") => (this, Tea.Quit),
+        KeyPressMsg => (this, Tea.Quit),
         StatusMsg s => SetStatus(s.Code),
         ErrMsg e => SetError(e.Message),
         _ => (this, null),
     };
 
-    private (IModel, Cmd?) SetStatus(int code) { _status = code; return (this, Tea.Quit); }
-    private (IModel, Cmd?) SetError(string err) { _error = err; return (this, Tea.Quit); }
+    private (IModel, Cmd?) SetStatus(int code) { _status = code; return (this, null); }
+    private (IModel, Cmd?) SetError(string err) { _error = err; return (this, null); }
 
     public View View()
     {
         if (_error is not null)
-            return $"\nSomething went wrong: {_error}\n";
+            return $"\n  Something went wrong: {_error}\n\n  Press any key to return.\n";
         if (_status != 0)
-            return $"\nChecking {Url} ... {_status} OK\n";
-        return $"\nChecking {Url} ...\n";
+            return $"\n  Checking {Url} ... {_status} OK\n\n  Press any key to return.\n";
+        return $"\n  Checking {Url} ...\n";
     }
 }

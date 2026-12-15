@@ -140,8 +140,8 @@ public sealed class Program
 
             if (!DisableInput)
             {
-                var inputStream = CustomInputStream ?? (Console.IsInputRedirected ? Console.OpenStandardInput() : Console.OpenStandardInput());
-                inputTask = Task.Run(() => ReadInputLoop(inputStream, ct), CancellationToken.None);
+                var inputStream = CustomInputStream ?? Console.OpenStandardInput();
+                inputTask = Task.Run(() => ReadInputLoop(inputStream, isRealTty, ct), CancellationToken.None);
             }
 
             if (isRealTty && !_hasExplicitWindowSize)
@@ -236,7 +236,7 @@ public sealed class Program
 
             if (resizeTask is not null)
                 await Task.WhenAny(resizeTask, Task.Delay(100)).ConfigureAwait(false);
-            if (inputTask is not null && CustomInputStream is not null)
+            if (inputTask is not null)
                 await Task.WhenAny(inputTask, Task.Delay(100)).ConfigureAwait(false);
         }
 
@@ -380,7 +380,7 @@ public sealed class Program
         }, CancellationToken.None);
     }
 
-    private void ReadInputLoop(Stream input, CancellationToken ct)
+    private void ReadInputLoop(Stream input, bool isRealTty, CancellationToken ct)
     {
         var parser = new InputParser();
         byte[] buffer = new byte[1024];
@@ -389,6 +389,13 @@ public sealed class Program
         {
             while (!ct.IsCancellationRequested)
             {
+                if (isRealTty && !TerminalBackend.WaitForConsoleInput(25))
+                {
+                    foreach (var ev in parser.FlushEscape())
+                        Send(ev);
+                    continue;
+                }
+
                 int read = input.Read(buffer, 0, buffer.Length);
                 if (read <= 0)
                 {

@@ -31,11 +31,13 @@ if (args.Length > 0)
 
 while (true)
 {
+    Console.Write("\x1b[2J\x1b[H");
     var launcher = new GalleryLauncherModel(examples);
     var result = (GalleryLauncherModel)Tea.NewProgram(launcher).Run();
     if (result.Selected is null)
         break;
 
+    Console.Write("\x1b[2J\x1b[H");
     Tea.NewProgram(result.Selected.Create()).Run();
 }
 
@@ -46,7 +48,7 @@ namespace DotCharm.BubbleTea.ExamplesGallery
     public sealed class GalleryLauncherModel(IReadOnlyList<ExampleEntry> examples) : IModel
     {
         private int _cursor;
-        private int _height = 24;
+        private int _width = 100;
 
         public ExampleEntry? Selected { get; private set; }
 
@@ -62,7 +64,7 @@ namespace DotCharm.BubbleTea.ExamplesGallery
             switch (msg)
             {
                 case WindowSizeMsg ws:
-                    _height = ws.Height;
+                    _width = ws.Width;
                     return (this, null);
 
                 case KeyPressMsg kp when kp.Matches("up", "k"):
@@ -71,6 +73,14 @@ namespace DotCharm.BubbleTea.ExamplesGallery
 
                 case KeyPressMsg kp when kp.Matches("down", "j"):
                     _cursor = (_cursor + 1) % examples.Count;
+                    return (this, null);
+
+                case KeyPressMsg kp when kp.Matches("left", "h"):
+                    _cursor = (_cursor - (examples.Count + 1) / 2 + examples.Count) % examples.Count;
+                    return (this, null);
+
+                case KeyPressMsg kp when kp.Matches("right", "l"):
+                    _cursor = (_cursor + (examples.Count + 1) / 2) % examples.Count;
                     return (this, null);
 
                 case KeyPressMsg kp when kp.Matches("enter", " "):
@@ -88,32 +98,50 @@ namespace DotCharm.BubbleTea.ExamplesGallery
 
         public View View()
         {
-            int visibleRows = Math.Max(6, _height - 8);
-            int start = Math.Clamp(_cursor - visibleRows / 2, 0, Math.Max(0, examples.Count - visibleRows));
-            int end = Math.Min(examples.Count, start + visibleRows);
-
             var sb = new StringBuilder();
             sb.AppendLine(TitleStyle.Render($"DotCharm.BubbleTea v2 Examples Gallery ({examples.Count} examples)"));
             sb.AppendLine();
 
-            for (int i = start; i < end; i++)
+            int rows = (examples.Count + 1) / 2;
+            bool twoCol = _width >= 76;
+
+            if (twoCol)
             {
-                var ex = examples[i];
-                bool isSel = i == _cursor;
-                string pointer = isSel ? SelectedStyle.Render("▸ ") : "  ";
-                string name = isSel ? SelectedStyle.Render($"{ex.Slug,-20}") : $"{ex.Slug,-20}";
-                string cat = CategoryStyle.Render($"[{ex.Category}]");
-                sb.AppendLine($"{pointer}{name} {cat} {DimStyle.Render(ex.Description)}");
+                for (int r = 0; r < rows; r++)
+                {
+                    string left = FormatCell(r, 36);
+                    string right = r + rows < examples.Count ? FormatCell(r + rows, 36) : string.Empty;
+                    sb.AppendLine($"{left}  {right}");
+                }
+            }
+            else
+            {
+                for (int i = 0; i < examples.Count; i++)
+                    sb.AppendLine(FormatCell(i, Math.Max(24, _width - 2)));
             }
 
+            var current = examples[_cursor];
             sb.AppendLine();
-            sb.Append(DimStyle.Render("↑/↓ or j/k: navigate • enter: run example • q/esc: exit"));
+            sb.AppendLine($"  {CategoryStyle.Render($"[{current.Category}]")} {current.Description}");
+            sb.Append(DimStyle.Render("  ↑/↓/←/→ or hjkl: navigate • enter: run example • q/esc: exit"));
 
             return new View(sb.ToString())
             {
                 AltScreen = true,
                 WindowTitle = "DotCharm.BubbleTea Examples Gallery",
             };
+        }
+
+        private string FormatCell(int idx, int colWidth)
+        {
+            var ex = examples[idx];
+            bool isSel = idx == _cursor;
+            string prefix = isSel ? SelectedStyle.Render("▸ ") : "  ";
+            string label = $"{ex.Slug,-20} [{ex.Category}]";
+            if (label.Length > colWidth - 2)
+                label = label[..(colWidth - 2)];
+            label = label.PadRight(colWidth - 2);
+            return prefix + (isSel ? SelectedStyle.Render(label) : label);
         }
     }
 }

@@ -88,6 +88,20 @@ internal static partial class TerminalBackend
         return UnixRawState.TryEnter();
     }
 
+    public static unsafe bool WaitForConsoleInput(int timeoutMs)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            nint inHandle = GetStdHandle(STD_INPUT_HANDLE);
+            if (inHandle == IntPtr.Zero || inHandle == new IntPtr(-1))
+                return false;
+            return WaitForSingleObject(inHandle, (uint)timeoutMs) == 0;
+        }
+
+        PollFd pfd = new() { fd = 0, events = 0x0001 /* POLLIN */, revents = 0 };
+        return poll(&pfd, 1, timeoutMs) > 0 && (pfd.revents & 0x0001) != 0;
+    }
+
     public interface ITerminalRawState : IDisposable;
 
     private sealed class WindowsRawState : ITerminalRawState
@@ -126,7 +140,7 @@ internal static partial class TerminalBackend
             if (hasIn)
             {
                 uint rawIn = (origIn & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_QUICK_EDIT_MODE))
-                             | ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS;
+                             | ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_EXTENDED_FLAGS;
                 SetConsoleMode(inHandle, rawIn);
             }
 
@@ -247,6 +261,20 @@ internal static partial class TerminalBackend
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetConsoleScreenBufferInfo(nint hConsoleOutput, out CONSOLE_SCREEN_BUFFER_INFO lpConsoleScreenBufferInfo);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PollFd
+    {
+        public int fd;
+        public short events;
+        public short revents;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial int poll(PollFd* fds, nuint nfds, int timeout);
 
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial int tcgetattr(int fd, byte* termios);
