@@ -24,7 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="DotCharm.Lipgloss" Version="1.0.0" />
+    <PackageReference Include="DotCharm.Lipgloss" Version="1.0.1" />
   </ItemGroup>
 
   <ItemGroup>

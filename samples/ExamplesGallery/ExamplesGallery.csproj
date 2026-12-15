@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DotCharm.BubbleTea\DotCharm.BubbleTea.csproj" />
+    <PackageReference Include="DotCharm.Harmonica" Version="1.0.0" />
+    <PackageReference Include="DotCharm.Lipgloss" Version="1.0.1" />
+  </ItemGroup>
+</Project>

@@ -77,6 +77,8 @@ dotnet run --project samples/SimpleSample -c Release
 dotnet run --project samples/AltScreenToggleSample -c Release
 dotnet run --project samples/SpringAnimationSample -c Release   # Uses DotCharm.Harmonica + DotCharm.Lipgloss
 dotnet run --project samples/DashboardLayoutSample -c Release   # Uses DotCharm.Lipgloss Table & List
+dotnet run --project samples/ExamplesGallery -c Release         # Interactive gallery of 20 ported examples
+dotnet run --project samples/ExamplesGallery -c Release -- doom-fire
 ```
 
 ### Visual Parity (Go Original vs .NET 11 Port)
