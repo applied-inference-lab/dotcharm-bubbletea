@@ -120,6 +120,7 @@ public sealed class Program
         }
 
         Task? inputTask = null;
+        IDisposable? stdinSubscription = null;
         Task? resizeTask = null;
         Exception? fatalError = null;
 
@@ -140,8 +141,25 @@ public sealed class Program
 
             if (!DisableInput)
             {
-                var inputStream = CustomInputStream ?? Console.OpenStandardInput();
-                inputTask = Task.Run(() => ReadInputLoop(inputStream, isRealTty, ct), CancellationToken.None);
+                if (CustomInputStream is not null)
+                {
+                    inputTask = Task.Run(() => ReadInputLoop(CustomInputStream, ct), CancellationToken.None);
+                }
+                else
+                {
+                    var parser = new InputParser();
+                    stdinSubscription = ConsoleInputRouter.Subscribe(
+                        onBytes: span =>
+                        {
+                            foreach (var ev in parser.Feed(span))
+                                Send(ev);
+                        },
+                        onIdle: () =>
+                        {
+                            foreach (var ev in parser.FlushEscape())
+                                Send(ev);
+                        });
+                }
             }
 
             if (isRealTty && !_hasExplicitWindowSize)
@@ -226,8 +244,7 @@ public sealed class Program
                 Console.CancelKeyPress -= cancelHandler;
 
             linkedCts.Cancel();
-            if (isRealTty)
-                TerminalBackend.CancelConsoleInput();
+            stdinSubscription?.Dispose();
             _msgs.Writer.TryComplete();
 
             _renderer?.Flush();
@@ -382,7 +399,7 @@ public sealed class Program
         }, CancellationToken.None);
     }
 
-    private void ReadInputLoop(Stream input, bool isRealTty, CancellationToken ct)
+    private void ReadInputLoop(Stream input, CancellationToken ct)
     {
         var parser = new InputParser();
         byte[] buffer = new byte[1024];
@@ -391,13 +408,6 @@ public sealed class Program
         {
             while (!ct.IsCancellationRequested)
             {
-                if (isRealTty && !TerminalBackend.WaitForConsoleInput(25))
-                {
-                    foreach (var ev in parser.FlushEscape())
-                        Send(ev);
-                    continue;
-                }
-
                 int read = input.Read(buffer, 0, buffer.Length);
                 if (read <= 0)
                 {
@@ -409,8 +419,7 @@ public sealed class Program
                 foreach (var ev in parser.Feed(buffer.AsSpan(0, read)))
                     Send(ev);
 
-                // If stream is a non-blocking/memory stream in tests or lone ESC arrived
-                if (CustomInputStream is not null && input is MemoryStream)
+                if (input is MemoryStream)
                 {
                     foreach (var ev in parser.FlushEscape())
                         Send(ev);
@@ -508,6 +517,87 @@ public sealed class Program
         {
             _renderer?.Render(_lastView);
             _renderer?.Flush();
+        }
+    }
+}
+
+/// <summary>
+/// Single process-wide stdin reader so sequential <see cref="Program"/> instances
+/// never compete on <see cref="Console.OpenStandardInput()"/>.
+/// </summary>
+internal static class ConsoleInputRouter
+{
+    public delegate void BytesHandler(ReadOnlySpan<byte> bytes);
+
+    private static readonly object Gate = new();
+    private static (BytesHandler OnBytes, Action OnIdle)? _active;
+    private static bool _started;
+
+    public static IDisposable Subscribe(BytesHandler onBytes, Action onIdle)
+    {
+        lock (Gate)
+        {
+            _active = (onBytes, onIdle);
+            if (!_started)
+            {
+                _started = true;
+                var thread = new Thread(PumpLoop)
+                {
+                    IsBackground = true,
+                    Name = "DotCharm.BubbleTea.StdinPump",
+                };
+                thread.Start();
+            }
+        }
+
+        return new Subscription();
+    }
+
+    private static void PumpLoop()
+    {
+        Stream stdin = Console.OpenStandardInput();
+        byte[] buffer = new byte[1024];
+
+        try
+        {
+            while (true)
+            {
+                bool hasSubscriber;
+                lock (Gate) hasSubscriber = _active is not null;
+                if (!hasSubscriber)
+                {
+                    Thread.Sleep(25);
+                    continue;
+                }
+
+                if (!Console.IsInputRedirected && !TerminalBackend.WaitForConsoleInput(25))
+                {
+                    Action? onIdle;
+                    lock (Gate) onIdle = _active?.OnIdle;
+                    onIdle?.Invoke();
+                    continue;
+                }
+
+                int read = stdin.Read(buffer, 0, buffer.Length);
+                if (read <= 0)
+                    break;
+
+                BytesHandler? onBytes;
+                lock (Gate) onBytes = _active?.OnBytes;
+                onBytes?.Invoke(buffer.AsSpan(0, read));
+            }
+        }
+        catch
+        {
+            // Stdin closed on process exit.
+        }
+    }
+
+    private sealed class Subscription : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (Gate) _active = null;
         }
     }
 }
