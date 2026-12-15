@@ -48,8 +48,8 @@ public sealed class FocusBlurExample : IModel
             $"\n  Terminal State: {badge}\n\n" +
             $"  Focus events: {_focusCount}  •  Blur events: {_blurCount}\n" +
             $"  Last event:   {_lastEvent}\n\n" +
-            DimStyle.Render("  Click outside this terminal window and back in to trigger FocusMsg/BlurMsg.\n") +
-            DimStyle.Render($"  Reporting: {(_reporting ? "enabled" : "disabled")} (t: toggle • q: quit)\n");
+            DimStyle.Render("  Click outside this terminal window and back in to trigger FocusMsg/BlurMsg.") + "\n" +
+            DimStyle.Render($"  Reporting: {(_reporting ? "enabled" : "disabled")} (t: toggle • q: quit)") + "\n";
 
         return new View(content)
         {
