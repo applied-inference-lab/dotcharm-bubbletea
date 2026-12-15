@@ -102,6 +102,16 @@ internal static partial class TerminalBackend
         return poll(&pfd, 1, timeoutMs) > 0 && (pfd.revents & 0x0001) != 0;
     }
 
+    public static void CancelConsoleInput()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            nint inHandle = GetStdHandle(STD_INPUT_HANDLE);
+            if (inHandle != IntPtr.Zero && inHandle != new IntPtr(-1))
+                CancelIoEx(inHandle, IntPtr.Zero);
+        }
+    }
+
     public interface ITerminalRawState : IDisposable;
 
     private sealed class WindowsRawState : ITerminalRawState
@@ -272,6 +282,10 @@ internal static partial class TerminalBackend
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CancelIoEx(nint hFile, nint lpOverlapped);
 
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial int poll(PollFd* fds, nuint nfds, int timeout);

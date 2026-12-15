@@ -226,6 +226,8 @@ public sealed class Program
                 Console.CancelKeyPress -= cancelHandler;
 
             linkedCts.Cancel();
+            if (isRealTty)
+                TerminalBackend.CancelConsoleInput();
             _msgs.Writer.TryComplete();
 
             _renderer?.Flush();
