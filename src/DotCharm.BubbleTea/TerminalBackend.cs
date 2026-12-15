@@ -95,7 +95,26 @@ internal static partial class TerminalBackend
             nint inHandle = GetStdHandle(STD_INPUT_HANDLE);
             if (inHandle == IntPtr.Zero || inHandle == new IntPtr(-1))
                 return false;
-            return WaitForSingleObject(inHandle, (uint)timeoutMs) == 0;
+
+            if (WaitForSingleObject(inHandle, (uint)timeoutMs) != 0)
+                return false;
+
+            // Drain non-VT records (KeyUp, WindowBufferSize, Menu) so stdin.Read never blocks on them.
+            INPUT_RECORD rec = default;
+            while (PeekConsoleInputW(inHandle, &rec, 1, out uint count) && count > 0)
+            {
+                bool isNonByteEvent =
+                    (rec.EventType == 0x0001 /* KEY_EVENT */ && rec.bKeyDown == 0) ||
+                    rec.EventType == 0x0004 /* WINDOW_BUFFER_SIZE_EVENT */ ||
+                    rec.EventType == 0x0008 /* MENU_EVENT */;
+
+                if (!isNonByteEvent)
+                    return true;
+
+                ReadConsoleInputW(inHandle, &rec, 1, out _);
+            }
+
+            return false;
         }
 
         PollFd pfd = new() { fd = 0, events = 0x0001 /* POLLIN */, revents = 0 };
@@ -280,8 +299,23 @@ internal static partial class TerminalBackend
         public short revents;
     }
 
+    [StructLayout(LayoutKind.Explicit, Size = 20)]
+    private struct INPUT_RECORD
+    {
+        [FieldOffset(0)] public ushort EventType;
+        [FieldOffset(4)] public int bKeyDown;
+    }
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+    private static unsafe partial uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool PeekConsoleInputW(nint hConsoleInput, INPUT_RECORD* lpBuffer, uint nLength, out uint lpNumberOfEventsRead);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool ReadConsoleInputW(nint hConsoleInput, INPUT_RECORD* lpBuffer, uint nLength, out uint lpNumberOfEventsRead);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

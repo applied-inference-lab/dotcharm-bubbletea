@@ -498,6 +498,7 @@ public sealed class Program
     /// </summary>
     public void ReleaseTerminal()
     {
+        ConsoleInputRouter.SetPaused(true);
         _renderer?.Stop();
         _rawState?.Dispose();
         _rawState = null;
@@ -518,6 +519,7 @@ public sealed class Program
             _renderer?.Render(_lastView);
             _renderer?.Flush();
         }
+        ConsoleInputRouter.SetPaused(false);
     }
 }
 
@@ -531,7 +533,13 @@ internal static class ConsoleInputRouter
 
     private static readonly object Gate = new();
     private static (BytesHandler OnBytes, Action OnIdle)? _active;
+    private static bool _paused;
     private static bool _started;
+
+    public static void SetPaused(bool paused)
+    {
+        lock (Gate) _paused = paused;
+    }
 
     public static IDisposable Subscribe(BytesHandler onBytes, Action onIdle)
     {
@@ -563,7 +571,7 @@ internal static class ConsoleInputRouter
             while (true)
             {
                 bool hasSubscriber;
-                lock (Gate) hasSubscriber = _active is not null;
+                lock (Gate) hasSubscriber = _active is not null && !_paused;
                 if (!hasSubscriber)
                 {
                     Thread.Sleep(25);
