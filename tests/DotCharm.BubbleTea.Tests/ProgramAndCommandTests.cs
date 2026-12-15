@@ -168,6 +168,24 @@ public sealed class ProgramAndCommandTests
         Assert.Contains("\x1b[5 q", rendered, StringComparison.Ordinal); // Blinking bar cursor
     }
 
+    [Fact]
+    public void DirectStreamOutputWritesUtf8WithoutTextWriter()
+    {
+        using var input = new MemoryStream("q"u8.ToArray());
+        using var output = new MemoryStream();
+
+        var program = Tea.NewProgram(
+            new CounterModel(42),
+            ProgramOptions.WithInput(input),
+            ProgramOptions.WithOutput(output),
+            ProgramOptions.WithWindowSize(80, 24),
+            ProgramOptions.WithoutSignalHandler());
+
+        program.Run();
+        string rendered = Encoding.UTF8.GetString(output.ToArray());
+        Assert.Contains("Count: 42", rendered, StringComparison.Ordinal);
+    }
+
     private sealed class RichViewModel : IModel
     {
         private readonly Spring _spring = new(1.0 / 60.0, 6.0, 0.5);

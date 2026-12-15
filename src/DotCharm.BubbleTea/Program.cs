@@ -36,7 +36,7 @@ public sealed class Program
     private bool _hasExplicitWindowSize;
 
     internal CancellationToken ExternalCancellationToken { get; set; }
-    internal TextWriter? CustomOutputWriter { get; set; }
+    internal Stream? CustomOutputStream { get; set; }
     internal Stream? CustomInputStream { get; set; }
     internal bool DisableInput { get; set; }
     internal IReadOnlyDictionary<string, string>? CustomEnv { get; set; }
@@ -85,10 +85,10 @@ public sealed class Program
         _cts = linkedCts;
         var ct = linkedCts.Token;
 
-        if (CustomOutputWriter is null)
+        if (CustomOutputStream is null)
             Console.OutputEncoding = Encoding.UTF8;
 
-        var output = CustomOutputWriter ?? Console.Out;
+        var output = CustomOutputStream ?? Console.OpenStandardOutput();
         _renderer = DisableRenderer ? new NilRenderer(output) : new StandardRenderer(output, Fps);
 
         bool isRealTty = CustomInputStream is null && !DisableInput && !Console.IsInputRedirected;
@@ -105,7 +105,7 @@ public sealed class Program
         _renderer.Start();
 
         var env = BuildEnvironment();
-        var profile = ForcedColorProfile ?? TerminalBackend.DetectColorProfile(env, isRealTty || CustomOutputWriter is null);
+        var profile = ForcedColorProfile ?? TerminalBackend.DetectColorProfile(env, isRealTty || CustomOutputStream is null);
 
         ConsoleCancelEventHandler? cancelHandler = null;
         if (!DisableSignalHandler)

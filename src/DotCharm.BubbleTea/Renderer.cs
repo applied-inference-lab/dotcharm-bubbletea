@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using DotCharm.Lipgloss;
@@ -19,9 +20,10 @@ internal interface IRenderer
     void ResetLinesRendered();
 }
 
-internal sealed class NilRenderer(TextWriter output) : IRenderer
+internal sealed class NilRenderer(Stream output) : IRenderer
 {
     private readonly object _lock = new();
+    private static readonly byte[] NewLineBytes = "\r\n"u8.ToArray();
 
     public void Start() { }
     public void Stop() { }
@@ -37,7 +39,8 @@ internal sealed class NilRenderer(TextWriter output) : IRenderer
     {
         lock (_lock)
         {
-            output.WriteLine(line);
+            WriteUtf8(output, line);
+            output.Write(NewLineBytes);
             output.Flush();
         }
     }
@@ -46,17 +49,34 @@ internal sealed class NilRenderer(TextWriter output) : IRenderer
     {
         lock (_lock)
         {
-            output.Write(sequence);
+            WriteUtf8(output, sequence);
             output.Flush();
+        }
+    }
+
+    internal static void WriteUtf8(Stream stream, ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty) return;
+        int maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+        byte[] rented = ArrayPool<byte>.Shared.Rent(maxBytes);
+        try
+        {
+            int written = Encoding.UTF8.GetBytes(text, rented);
+            stream.Write(rented.AsSpan(0, written));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
         }
     }
 }
 
 internal sealed class StandardRenderer : IRenderer
 {
-    private readonly TextWriter _out;
+    private readonly Stream _out;
     private readonly object _lock = new();
     private readonly Queue<string> _queuedLines = new();
+    private readonly ArrayBufferWriter<byte> _frameBuf = new(4096);
     private string[] _lastLines = [];
     private int _linesRendered;
     private int _width = 80;
@@ -78,7 +98,7 @@ internal sealed class StandardRenderer : IRenderer
     private long _lastRenderTimestamp;
     private readonly long _minFrameTicks;
 
-    public StandardRenderer(TextWriter output, int fps = 60)
+    public StandardRenderer(Stream output, int fps = 60)
     {
         _out = output;
         int clampedFps = fps < 1 ? 60 : Math.Min(fps, 120);
@@ -94,7 +114,7 @@ internal sealed class StandardRenderer : IRenderer
             _killed = false;
 
             // Hide cursor and enable bracketed paste by default.
-            _out.Write("\x1b[?25l\x1b[?2004h");
+            _out.Write("\x1b[?25l\x1b[?2004h"u8);
             _cursorVisible = false;
             _bracketedPaste = true;
             _out.Flush();
@@ -108,30 +128,26 @@ internal sealed class StandardRenderer : IRenderer
             if (!_started) return;
             FlushInternal(force: true);
 
-            var sb = new StringBuilder();
+            _frameBuf.Clear();
             if (_mouseMode != MouseMode.None)
-                sb.Append("\x1b[?1002l\x1b[?1003l\x1b[?1006l");
+                AppendAscii("\x1b[?1002l\x1b[?1003l\x1b[?1006l"u8);
             if (_reportFocus)
-                sb.Append("\x1b[?1004l");
+                AppendAscii("\x1b[?1004l"u8);
             if (_bracketedPaste)
-                sb.Append("\x1b[?2004l");
+                AppendAscii("\x1b[?2004l"u8);
             if (_hasBgColor)
-                sb.Append("\x1b]111\x1b\\");
+                AppendAscii("\x1b]111\x1b\\"u8);
             if (_hasFgColor)
-                sb.Append("\x1b]110\x1b\\");
+                AppendAscii("\x1b]110\x1b\\"u8);
             if (_progressBar is not null && _progressBar.State != ProgressBarState.None)
-                sb.Append("\x1b]9;4;0;0\x1b\\");
+                AppendAscii("\x1b]9;4;0;0\x1b\\"u8);
             if (_altScreen)
-            {
-                sb.Append("\x1b[?1049l");
-            }
+                AppendAscii("\x1b[?1049l"u8);
             else if (_linesRendered > 0)
-            {
-                sb.Append("\r\n");
-            }
+                AppendAscii("\r\n"u8);
 
-            sb.Append("\x1b[?25h");
-            _out.Write(sb.ToString());
+            AppendAscii("\x1b[?25h"u8);
+            _out.Write(_frameBuf.WrittenSpan);
             _out.Flush();
 
             _altScreen = false;
@@ -186,7 +202,7 @@ internal sealed class StandardRenderer : IRenderer
         {
             _lastLines = [];
             _linesRendered = 0;
-            _out.Write("\x1b[2J\x1b[H");
+            _out.Write("\x1b[2J\x1b[H"u8);
             _out.Flush();
         }
     }
@@ -205,7 +221,7 @@ internal sealed class StandardRenderer : IRenderer
     {
         lock (_lock)
         {
-            _out.Write(sequence);
+            NilRenderer.WriteUtf8(_out, sequence);
             _out.Flush();
         }
     }
@@ -243,25 +259,25 @@ internal sealed class StandardRenderer : IRenderer
             return;
 
         _lastRenderTimestamp = now;
-        var sb = new StringBuilder();
-        sb.Append("\x1b[?2026h"); // Begin synchronized update
+        _frameBuf.Clear();
+        AppendAscii("\x1b[?2026h"u8); // Begin synchronized update
 
         var view = _pendingView;
         if (view is not null)
-            ApplyViewModes(sb, view);
+            ApplyViewModes(view);
 
         // Flush any Tea.Println / Tea.Printf lines above inline view
         if (!_altScreen && _queuedLines.Count > 0)
         {
             if (_linesRendered > 1)
-                sb.Append($"\x1b[{_linesRendered - 1}A");
-            sb.Append('\r');
+                AppendCursorUp(_linesRendered - 1);
+            AppendByte((byte)'\r');
 
             while (_queuedLines.Count > 0)
             {
-                sb.Append("\x1b[2K");
-                sb.Append(_queuedLines.Dequeue());
-                sb.Append("\r\n");
+                AppendAscii("\x1b[2K"u8);
+                AppendUtf8(_queuedLines.Dequeue());
+                AppendAscii("\r\n"u8);
             }
 
             _lastLines = [];
@@ -274,90 +290,92 @@ internal sealed class StandardRenderer : IRenderer
 
         if (view is not null)
         {
-            RenderLines(sb, view);
-            RenderCursor(sb, view);
+            RenderLines(view);
+            RenderCursor(view);
         }
 
-        sb.Append("\x1b[?2026l"); // End synchronized update
-        _out.Write(sb.ToString());
+        AppendAscii("\x1b[?2026l"u8); // End synchronized update
+        _out.Write(_frameBuf.WrittenSpan);
         _out.Flush();
     }
 
-    private void ApplyViewModes(StringBuilder sb, View view)
+    private void ApplyViewModes(View view)
     {
         if (view.AltScreen != _altScreen)
         {
             _altScreen = view.AltScreen;
             _lastLines = [];
             _linesRendered = 0;
-            sb.Append(_altScreen ? "\x1b[?1049h\x1b[2J\x1b[H" : "\x1b[?1049l");
+            AppendAscii(_altScreen ? "\x1b[?1049h\x1b[2J\x1b[H"u8 : "\x1b[?1049l"u8);
         }
 
         if (view.MouseMode != _mouseMode)
         {
             _mouseMode = view.MouseMode;
-            sb.Append(_mouseMode switch
+            AppendAscii(_mouseMode switch
             {
-                MouseMode.CellMotion => "\x1b[?1002h\x1b[?1006h",
-                MouseMode.AllMotion => "\x1b[?1003h\x1b[?1006h",
-                _ => "\x1b[?1002l\x1b[?1003l\x1b[?1006l",
+                MouseMode.CellMotion => "\x1b[?1002h\x1b[?1006h"u8,
+                MouseMode.AllMotion => "\x1b[?1003h\x1b[?1006h"u8,
+                _ => "\x1b[?1002l\x1b[?1003l\x1b[?1006l"u8,
             });
         }
 
         if (view.ReportFocus != _reportFocus)
         {
             _reportFocus = view.ReportFocus;
-            sb.Append(_reportFocus ? "\x1b[?1004h" : "\x1b[?1004l");
+            AppendAscii(_reportFocus ? "\x1b[?1004h"u8 : "\x1b[?1004l"u8);
         }
 
         bool wantPaste = !view.DisableBracketedPasteMode;
         if (wantPaste != _bracketedPaste)
         {
             _bracketedPaste = wantPaste;
-            sb.Append(_bracketedPaste ? "\x1b[?2004h" : "\x1b[?2004l");
+            AppendAscii(_bracketedPaste ? "\x1b[?2004h"u8 : "\x1b[?2004l"u8);
         }
 
         if (view.WindowTitle is not null && !string.Equals(view.WindowTitle, _windowTitle, StringComparison.Ordinal))
         {
             _windowTitle = view.WindowTitle;
-            sb.Append($"\x1b]2;{_windowTitle}\x1b\\");
+            AppendAscii("\x1b]2;"u8);
+            AppendUtf8(_windowTitle);
+            AppendAscii("\x1b\\"u8);
         }
 
         if (!Equals(view.ProgressBar, _progressBar))
         {
             _progressBar = view.ProgressBar;
             if (_progressBar is null || _progressBar.State == ProgressBarState.None)
-                sb.Append("\x1b]9;4;0;0\x1b\\");
+                AppendAscii("\x1b]9;4;0;0\x1b\\"u8);
             else
-                sb.Append(string.Create(CultureInfo.InvariantCulture, $"\x1b]9;4;{(int)_progressBar.State};{Math.Clamp(_progressBar.Value, 0, 100)}\x1b\\"));
+                AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b]9;4;{(int)_progressBar.State};{Math.Clamp(_progressBar.Value, 0, 100)}\x1b\\"));
         }
 
         if (view.BackgroundColor is not null)
         {
             var (r, g, b, _) = view.BackgroundColor.ToRgba();
-            sb.Append(string.Create(CultureInfo.InvariantCulture, $"\x1b]11;rgb:{r:x2}{r:x2}/{g:x2}{g:x2}/{b:x2}{b:x2}\x1b\\"));
+            AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b]11;rgb:{r:x2}{r:x2}/{g:x2}{g:x2}/{b:x2}{b:x2}\x1b\\"));
             _hasBgColor = true;
         }
         else if (_hasBgColor)
         {
-            sb.Append("\x1b]111\x1b\\");
+            AppendAscii("\x1b]111\x1b\\"u8);
             _hasBgColor = false;
         }
 
         if (view.ForegroundColor is not null)
         {
             var (r, g, b, _) = view.ForegroundColor.ToRgba();
-            sb.Append(string.Create(CultureInfo.InvariantCulture, $"\x1b]10;rgb:{r:x2}{r:x2}/{g:x2}{g:x2}/{b:x2}{b:x2}\x1b\\"));
+            AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b]10;rgb:{r:x2}{r:x2}/{g:x2}{g:x2}/{b:x2}{b:x2}\x1b\\"));
             _hasFgColor = true;
         }
         else if (_hasFgColor)
         {
-            sb.Append("\x1b]110\x1b\\");
+            AppendAscii("\x1b]110\x1b\\"u8);
             _hasFgColor = false;
         }
     }
 
-    private void RenderLines(StringBuilder sb, View view)
+    private void RenderLines(View view)
     {
         string normalized = (view.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
         string[] lines = normalized.Split('\n');
@@ -366,12 +384,12 @@ internal sealed class StandardRenderer : IRenderer
             lines = lines[.._height];
 
         if (!_altScreen && _linesRendered > 1)
-            sb.Append($"\x1b[{_linesRendered - 1}A");
+            AppendCursorUp(_linesRendered - 1);
 
         if (_altScreen)
-            sb.Append("\x1b[H");
+            AppendAscii("\x1b[H"u8);
         else
-            sb.Append('\r');
+            AppendByte((byte)'\r');
 
         int maxLines = Math.Max(lines.Length, _lastLines.Length);
         for (int i = 0; i < maxLines; i++)
@@ -383,36 +401,33 @@ internal sealed class StandardRenderer : IRenderer
             if (changed || _lastLines.Length == 0)
             {
                 if (_altScreen)
-                    sb.Append($"\x1b[{i + 1};1H");
+                    AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b[{i + 1};1H"));
                 else
-                    sb.Append('\r');
+                    AppendByte((byte)'\r');
 
-                sb.Append("\x1b[2K");
+                AppendAscii("\x1b[2K"u8);
                 if (newLine is not null)
-                    sb.Append(newLine);
+                    AppendUtf8(newLine);
             }
 
             if (i < lines.Length - 1 && !_altScreen)
-                sb.Append("\r\n");
+                AppendAscii("\r\n"u8);
         }
 
         if (!_altScreen && lines.Length < _lastLines.Length && lines.Length > 0)
-        {
-            int extra = _lastLines.Length - lines.Length;
-            sb.Append($"\x1b[{extra}A");
-        }
+            AppendCursorUp(_lastLines.Length - lines.Length);
 
         _lastLines = lines;
         _linesRendered = lines.Length;
     }
 
-    private void RenderCursor(StringBuilder sb, View view)
+    private void RenderCursor(View view)
     {
         if (view.Cursor is null)
         {
             if (_cursorVisible)
             {
-                sb.Append("\x1b[?25l");
+                AppendAscii("\x1b[?25l"u8);
                 _cursorVisible = false;
             }
             return;
@@ -429,12 +444,37 @@ internal sealed class StandardRenderer : IRenderer
             _ => 1,
         };
 
-        sb.Append(string.Create(CultureInfo.InvariantCulture, $"\x1b[{shapeCode} q"));
-        sb.Append(string.Create(CultureInfo.InvariantCulture, $"\x1b[{view.Cursor.Y + 1};{view.Cursor.X + 1}H"));
+        AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b[{shapeCode} q\x1b[{view.Cursor.Y + 1};{view.Cursor.X + 1}H"));
         if (!_cursorVisible)
         {
-            sb.Append("\x1b[?25h");
+            AppendAscii("\x1b[?25h"u8);
             _cursorVisible = true;
         }
+    }
+
+    private void AppendCursorUp(int count) =>
+        AppendUtf8(string.Create(CultureInfo.InvariantCulture, $"\x1b[{count}A"));
+
+    private void AppendByte(byte b)
+    {
+        var span = _frameBuf.GetSpan(1);
+        span[0] = b;
+        _frameBuf.Advance(1);
+    }
+
+    private void AppendAscii(ReadOnlySpan<byte> ascii)
+    {
+        var span = _frameBuf.GetSpan(ascii.Length);
+        ascii.CopyTo(span);
+        _frameBuf.Advance(ascii.Length);
+    }
+
+    private void AppendUtf8(ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty) return;
+        int maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+        var span = _frameBuf.GetSpan(maxBytes);
+        int written = Encoding.UTF8.GetBytes(text, span);
+        _frameBuf.Advance(written);
     }
 }
