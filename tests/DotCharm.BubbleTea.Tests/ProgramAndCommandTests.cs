@@ -186,6 +186,53 @@ public sealed class ProgramAndCommandTests
         Assert.Contains("Count: 42", rendered, StringComparison.Ordinal);
     }
 
+    private sealed class ShrinkingViewModel : IModel
+    {
+        private bool _shrunk;
+        private sealed record ShrinkMsg : IMsg;
+
+        public Cmd? Init() => Tea.Tick(TimeSpan.FromMilliseconds(25), static _ => new ShrinkMsg());
+
+        public (IModel Model, Cmd? Command) Update(IMsg msg) => msg switch
+        {
+            ShrinkMsg => Shrink(),
+            _ => (this, null),
+        };
+
+        private (IModel, Cmd?) Shrink()
+        {
+            _shrunk = true;
+            return (this, Tea.Tick(TimeSpan.FromMilliseconds(25), static _ => Tea.Quit()));
+        }
+
+        public View View() => _shrunk
+            ? "Short1\nShort2"
+            : "Long1\nLong2\nLong3\nLong4\nLong5";
+    }
+
+    [Fact]
+    public void InlineRendererClearsLeftoverLinesWhenViewShrinks()
+    {
+        using var output = new MemoryStream();
+
+        var program = Tea.NewProgram(
+            new ShrinkingViewModel(),
+            ProgramOptions.WithInput(null),
+            ProgramOptions.WithOutput(output),
+            ProgramOptions.WithFPS(120),
+            ProgramOptions.WithWindowSize(80, 24),
+            ProgramOptions.WithoutSignalHandler());
+
+        program.Run();
+        string rendered = Encoding.UTF8.GetString(output.ToArray());
+
+        Assert.Contains("Long5", rendered, StringComparison.Ordinal);
+        Assert.Contains("Short1", rendered, StringComparison.Ordinal);
+        Assert.Contains("Short2", rendered, StringComparison.Ordinal);
+        Assert.Contains("\r\n\x1b[2K", rendered, StringComparison.Ordinal);
+        Assert.Contains("\x1b[3A", rendered, StringComparison.Ordinal);
+    }
+
     private sealed class RichViewModel : IModel
     {
         private readonly Spring _spring = new(1.0 / 60.0, 6.0, 0.5);

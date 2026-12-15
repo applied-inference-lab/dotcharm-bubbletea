@@ -398,6 +398,13 @@ internal sealed class StandardRenderer : IRenderer
             string? oldLine = i < _lastLines.Length ? _lastLines[i] : null;
 
             bool changed = !string.Equals(newLine, oldLine, StringComparison.Ordinal);
+            if (newLine is null && !_altScreen)
+            {
+                // Advance to the leftover line before clearing it.
+                AppendAscii("\r\n\x1b[2K"u8);
+                continue;
+            }
+
             if (changed || _lastLines.Length == 0)
             {
                 if (_altScreen)
