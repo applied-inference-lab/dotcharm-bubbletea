@@ -1,4 +1,10 @@
 <Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/AltScreenToggleSample/AltScreenToggleSample.csproj" />
+    <Project Path="samples/DashboardLayoutSample/DashboardLayoutSample.csproj" />
+    <Project Path="samples/SimpleSample/SimpleSample.csproj" />
+    <Project Path="samples/SpringAnimationSample/SpringAnimationSample.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/DotCharm.BubbleTea/DotCharm.BubbleTea.csproj" />
   </Folder>
