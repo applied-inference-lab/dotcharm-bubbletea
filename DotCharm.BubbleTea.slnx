@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DotCharm.BubbleTea/DotCharm.BubbleTea.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DotCharm.BubbleTea.Tests/DotCharm.BubbleTea.Tests.csproj" />
+  </Folder>
+</Solution>
