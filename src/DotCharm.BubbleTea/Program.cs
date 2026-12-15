@@ -85,6 +85,9 @@ public sealed class Program
         _cts = linkedCts;
         var ct = linkedCts.Token;
 
+        if (CustomOutputWriter is null)
+            Console.OutputEncoding = Encoding.UTF8;
+
         var output = CustomOutputWriter ?? Console.Out;
         _renderer = DisableRenderer ? new NilRenderer(output) : new StandardRenderer(output, Fps);
 

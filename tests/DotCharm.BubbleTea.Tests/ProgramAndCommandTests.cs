@@ -170,7 +170,7 @@ public sealed class ProgramAndCommandTests
 
     private sealed class RichViewModel : IModel
     {
-        private readonly Spring _spring = new(60, 6.0, 0.5);
+        private readonly Spring _spring = new(1.0 / 60.0, 6.0, 0.5);
 
         public Cmd? Init() => null;
 

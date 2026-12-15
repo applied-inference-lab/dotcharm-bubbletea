@@ -15,7 +15,7 @@ sealed class SpringModel : IModel
     private double _target = TrackWidth - 1;
     private double _damping = 0.35;
     private double _frequency = 6.0;
-    private Spring _spring = new(60, 6.0, 0.35);
+    private Spring _spring = new(Harmonica.Fps(60), 6.0, 0.35);
 
     private static readonly Style TitleStyle = L.NewStyle().Bold().Foreground(L.Color("#FAFAFA")).Background(L.Color("#7D56F4")).Padding(0, 1);
     private static readonly Style BoxStyle = L.NewStyle().Border(L.RoundedBorder()).BorderForeground(L.Color("#7D56F4")).Padding(1, 2);
@@ -38,12 +38,12 @@ sealed class SpringModel : IModel
 
             case KeyPressMsg kp when kp.Matches("up"):
                 _damping = Math.Min(1.2, _damping + 0.05);
-                _spring = new Spring(60, _frequency, _damping);
+                _spring = new Spring(Harmonica.Fps(60), _frequency, _damping);
                 return (this, null);
 
             case KeyPressMsg kp when kp.Matches("down"):
                 _damping = Math.Max(0.1, _damping - 0.05);
-                _spring = new Spring(60, _frequency, _damping);
+                _spring = new Spring(Harmonica.Fps(60), _frequency, _damping);
                 return (this, null);
 
             case FrameTickMsg:
