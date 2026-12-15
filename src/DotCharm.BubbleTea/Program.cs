@@ -580,7 +580,12 @@ internal static class ConsoleInputRouter
 
                 int read = stdin.Read(buffer, 0, buffer.Length);
                 if (read <= 0)
+                {
+                    Action? onIdle;
+                    lock (Gate) onIdle = _active?.OnIdle;
+                    onIdle?.Invoke();
                     break;
+                }
 
                 BytesHandler? onBytes;
                 lock (Gate) onBytes = _active?.OnBytes;

@@ -29,11 +29,12 @@ public sealed class ClickableExample : IModel
         var btnStyle = L.NewStyle()
             .Bold()
             .Padding(1, 3)
+            .MarginLeft(2)
             .Foreground(L.Color("#FAFAFA"))
             .Background(L.Color(_hovering ? "#FF75B5" : "#7D56F4"));
 
-        string btn = btnStyle.Render($"  Click Me! ({_clicks})  ");
-        string content = $"\n  {btn}\n\n  Move or click the button with your mouse! (q to quit)\n";
+        string btn = btnStyle.Render($"Click Me! ({_clicks})");
+        string content = $"\n{btn}\n\n  Move or click the button with your mouse! (q to quit)\n";
 
         return new View(content)
         {
